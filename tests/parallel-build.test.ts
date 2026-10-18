@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { VivliostyleConfigSchema } from '../src/config/schema.js';
 import {
+  firstPageNumberStyle,
   planParallelBuild,
   rebaseRelativeUrls,
   tocHrefsOf,
@@ -439,5 +440,13 @@ describe('rebaseRelativeUrls', () => {
     const html =
       '<img src="http://example.com/a.png"><img src="/a.png"><img src="data:image/png;base64,AAAA"><div style="background: url(#id)"></div>';
     expect(rebaseRelativeUrls(html, '../..')).toBe(html);
+  });
+});
+
+describe('firstPageNumberStyle', () => {
+  it('sets the page number without counter-reset, which would replace the counter-reset of the theme', () => {
+    const css = firstPageNumberStyle(17);
+    expect(css).toBe('@page :nth(1) { counter-set: page 17; }');
+    expect(css).not.toContain('counter-reset');
   });
 });

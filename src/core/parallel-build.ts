@@ -558,7 +558,7 @@ class ParallelBuild {
       this.usedNumber[i] = number;
       return {
         path: this.task.entry[i].path ?? '',
-        css: `@page :nth(1) { counter-reset: page ${number - 1}; }`,
+        css: firstPageNumberStyle(number),
       };
     });
     // A spare page makes the first page of the part be on the same side (left/right) as in the book
@@ -1083,6 +1083,16 @@ export function tocHrefsOf(html: string): string[] {
 /** Removes the links, which refer to files of the workspace that the build of the cover and the TOC does not have. */
 function stripLinks(html: string): string {
   return html.replaceAll(/<link[^>]*>/gv, '');
+}
+
+/**
+ * The CSS that gives the first page of a document the page number it has in the whole book.
+ * It uses `counter-set`, not `counter-reset`: `counter-reset` of this rule would replace the `counter-reset` of
+ * the theme on the first page of the document (such as `@page { counter-reset: footnote }`), and the numbers of
+ * the counters would differ from those of a build that is not parallel.
+ */
+export function firstPageNumberStyle(pageNumber: number): string {
+  return `@page :nth(1) { counter-set: page ${pageNumber}; }`;
 }
 
 /** Puts `prefix` (a relative directory) before the relative URLs of the images etc. and the `url()`s of a document. */

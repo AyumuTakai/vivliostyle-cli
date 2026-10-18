@@ -6,7 +6,11 @@ import * as v from 'valibot';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { VivliostyleConfigSchema } from '../src/config/schema.js';
-import { planParallelBuild, tocHrefsOf } from '../src/core/parallel-build.js';
+import {
+  planParallelBuild,
+  rebaseRelativeUrls,
+  tocHrefsOf,
+} from '../src/core/parallel-build.js';
 import {
   layoutCacheKey,
   layoutCachePath,
@@ -419,5 +423,21 @@ describe('destinationNameOf', () => {
     expect(destinationNameOf('/vivliostyle/ch01.html', '')).toBe(
       'viv-id-http:003a:002f:002flocalhost:003a0:002fvivliostyle:002fch01:002ehtml',
     );
+  });
+});
+
+describe('rebaseRelativeUrls', () => {
+  it('puts the directory before the relative URLs of images and url()', () => {
+    const html =
+      '<img src="figures/cover.png"><div style="background: url(\'bg/a.png\')"></div>';
+    expect(rebaseRelativeUrls(html, '../..')).toBe(
+      '<img src="../../figures/cover.png"><div style="background: url(\'../../bg/a.png\')"></div>',
+    );
+  });
+
+  it('leaves absolute URLs, fragments and data URIs as they are', () => {
+    const html =
+      '<img src="http://example.com/a.png"><img src="/a.png"><img src="data:image/png;base64,AAAA"><div style="background: url(#id)"></div>';
+    expect(rebaseRelativeUrls(html, '../..')).toBe(html);
   });
 });

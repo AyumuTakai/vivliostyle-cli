@@ -482,15 +482,52 @@ class ParallelBuild {
     );
   }
 
-  /** Writes a file in the entry context, where the files of the entries are looked for. */
+  /**
+   * Writes a file that is used as an entry of a child process, and returns its path relative to the entry context
+   * (where the entries are looked for). The file is written in the work directory, which is under the workspace,
+   * so that no file is left in the project. Only when the workspace is out of the entry context, the file is written
+   * in the entry context.
+   */
   private temporaryFile(name: string, content: string): string {
-    const file = upath.join(
-      this.config.entryContextDir,
-      `${TEMPORARY_FILE_PREFIX}${this.runId}-${name}`,
-    );
+    const { entryContextDir } = this.config;
+    const inContext = !upath
+      .relative(entryContextDir, this.workDir)
+      .startsWith('..');
+    const file = inContext
+      ? upath.join(this.workDir, name)
+      : upath.join(
+          entryContextDir,
+          `${TEMPORARY_FILE_PREFIX}${this.runId}-${name}`,
+        );
     fs.writeFileSync(file, content);
     this.temporaryFiles.push(file);
-    return upath.basename(file);
+    return upath.relative(entryContextDir, file);
+  }
+
+  /**
+   * The relative URLs of a compiled document that is written by `temporaryFile` refer to the same files as in
+   * the place where it was compiled (`target`), which is not where the temporary file is.
+   */
+  private rebaseUrls(
+    html: string,
+    target: string,
+    temporaryPath: string,
+  ): string {
+    const from = upath.dirname(
+      upath.relative(this.config.workspaceDir, target),
+    );
+    const to = upath.dirname(temporaryPath);
+    const prefix = upath.relative(to, from);
+    return prefix === '' ? html : rebaseRelativeUrls(html, prefix);
+  }
+
+  /** The cover or the TOC, which is compiled in `target`, as an entry of a child process. */
+  private frontFile(name: string, html: string, target: string): string {
+    // the path is known only after the file is written, and the URLs depend on it
+    const path = this.temporaryFile(name, html);
+    const file = upath.join(this.config.entryContextDir, path);
+    fs.writeFileSync(file, this.rebaseUrls(html, target, path));
+    return path;
   }
 
   private partDir(index: number): string {
@@ -641,12 +678,14 @@ class ParallelBuild {
   ): Promise<{ pdf: string; result: PartResult }> {
     const files: { path: string; theme: string[] }[] = [];
     if (this.cover) {
+      const cover = this.cover;
       files.push({
-        path: this.temporaryFile(
+        path: this.frontFile(
           'front-cover.html',
-          stripLinks(fs.readFileSync(this.compiledTarget(this.cover), 'utf8')),
+          stripLinks(fs.readFileSync(this.compiledTarget(cover), 'utf8')),
+          cover.target,
         ),
-        theme: this.cover.themes.map(themeSpecifier),
+        theme: cover.themes.map(themeSpecifier),
       });
     }
     if (this.contents) {
@@ -658,7 +697,7 @@ class ParallelBuild {
             `<a href="${href}" data-page="${pageOf ? pageOf(href) : '00'}"`,
         );
       files.push({
-        path: this.temporaryFile(
+        path: this.frontFile(
           'front-toc.html',
           stripLinks(
             injectStyle(
@@ -666,6 +705,7 @@ class ParallelBuild {
               'nav li a::after { content: attr(data-page) !important; }',
             ),
           ),
+          this.contents.target,
         ),
         theme: this.contents.themes.map(themeSpecifier),
       });
@@ -1043,6 +1083,24 @@ export function tocHrefsOf(html: string): string[] {
 /** Removes the links, which refer to files of the workspace that the build of the cover and the TOC does not have. */
 function stripLinks(html: string): string {
   return html.replaceAll(/<link[^>]*>/gv, '');
+}
+
+/** Puts `prefix` (a relative directory) before the relative URLs of the images etc. and the `url()`s of a document. */
+export function rebaseRelativeUrls(html: string, prefix: string): string {
+  const rebase = (url: string) =>
+    url === '' || /^(?:[a-z][a-z0-9+.\-]*:|[\/#?])/iv.test(url)
+      ? url
+      : upath.join(prefix, url);
+  return html
+    .replaceAll(
+      /(\s(?:src|poster)=)(["'])([^"']*)\2/gv,
+      (_m, attr: string, quote: string, url: string) =>
+        `${attr}${quote}${rebase(url)}${quote}`,
+    )
+    .replaceAll(
+      /url\((["']?)([^\)"']*)\1\)/gv,
+      (_m, quote: string, url: string) => `url(${quote}${rebase(url)}${quote})`,
+    );
 }
 
 /** The documents of the pages that a child process reported. */

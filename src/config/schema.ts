@@ -584,6 +584,31 @@ export type ResolvedReplaceImageConfig = (
   | ResolvedReplacement
 )[];
 
+const PdfxConfigSchema = v.pipe(
+  v.object({
+    version: v.pipe(
+      v.union([v.literal('X-4'), v.literal('X-1a:2003')]),
+      v.description($`
+        PDF/X conformance level written as the identification metadata:
+        XMP for X-4, document information entries for X-1a:2003.
+      `),
+    ),
+    outputIntent: v.pipe(
+      ValidString,
+      v.description($`
+        Path to the ICC profile embedded as the PDF/X output intent.
+      `),
+    ),
+  }),
+  v.title('PdfxConfig'),
+  v.description($`
+    Label the output PDF as PDF/X: write the identification metadata of the
+    given conformance level, the output intent, and the file identifier.
+    This is a label only: the content is neither converted nor checked, and
+    conformance of the content is the author's responsibility.
+  `),
+);
+
 const PdfPostprocessConfigSchema = v.pipe(
   v.partial(
     v.object({
@@ -602,12 +627,15 @@ const PdfPostprocessConfigSchema = v.pipe(
       ),
       cmyk: CmykSchema,
       replaceImage: ReplaceImageSchema,
-      outputIntent: v.pipe(
+      defaultRgbProfile: v.pipe(
         ValidString,
         v.description($`
-          Path to the ICC profile for the PDF output intent.
+          Path to an RGB ICC profile declared as the \`DefaultRGB\` color space
+          in the resource dictionaries of the output PDF.
+          DeviceRGB colors are then interpreted through this profile.
         `),
       ),
+      pdfx: PdfxConfigSchema,
     }),
   ),
   v.title('PdfPostprocessConfig'),
@@ -861,7 +889,12 @@ export const CoverConfig = v.pipe(
 );
 export type CoverConfig = v.InferInput<typeof CoverConfig>;
 
-const VfmConfig = v.pipe(StringifyMarkdownOptionsSchema, v.title('VfmConfig'));
+// @vivliostyle/vfm pins its own valibot version, so re-type the schema with
+// ours to keep declaration emit from referencing vfm's copy of valibot.
+const VfmConfig = v.pipe(
+  StringifyMarkdownOptionsSchema as v.GenericSchema<StringifyMarkdownOptions>,
+  v.title('VfmConfig'),
+);
 export type VfmConfig = StringifyMarkdownOptions;
 
 export const ServerConfig = v.pipe(
@@ -948,6 +981,70 @@ export const CssConfig = v.pipe(
 );
 export type CssConfig = v.InferInput<typeof CssConfig>;
 
+// The types are written out so that the declaration of BuildTask does not have to spell out the whole schemas
+// (the inferred type of BuildTask is too long for the compiler to serialize).
+type ParallelConfigInput = false | { jobs?: number; splitBefore?: string[] };
+type CompileCacheConfigInput =
+  | boolean
+  | { exclude?: string[]; maxSize?: number | string };
+
+const ParallelConfigSchema: v.GenericSchema<ParallelConfigInput> = v.pipe(
+  v.union([
+    v.literal(false),
+    v.partial(
+      v.object({
+        jobs: v.pipe(
+          v.number(),
+          v.integer(),
+          v.minValue(1),
+          v.description($`
+              Number of builds that run at the same time. The build is not parallelized if it is 1. (default: half of the number of the CPU cores, 2 to 4) The \`--jobs\` option overrides it.
+            `),
+        ),
+        splitBefore: v.pipe(
+          v.array(ValidString),
+          v.description($`
+              Entries that start a part of the book, specified by the \`path\` of the entries. Each part is built by a process of its own, and the PDFs are merged.
+              Choose the entries whose layout does not depend on the preceding pages (e.g. chapter covers on their own named pages).
+              If it is omitted, the entries are chosen automatically from what the previous build found out about the book.
+            `),
+        ),
+      }),
+    ),
+  ]),
+  v.description($`
+      Options for building a big book in parts, in parallel processes. A book of 150 pages or more that has entries starting with a named page is built in parallel automatically, after it has been built once. \`false\` turns it off.
+      The PDFs of the parts are merged into one PDF. The tagged structure of the PDF is not kept. See the documentation for details and limitations.
+    `),
+);
+
+const CompileCacheConfigSchema: v.GenericSchema<CompileCacheConfigInput> =
+  v.pipe(
+    v.union([
+      v.boolean(),
+      v.partial(
+        v.object({
+          exclude: v.pipe(
+            v.array(ValidString),
+            v.description($`
+              Sources that are not cached, as paths relative to the entry context, file names, or directories.
+            `),
+          ),
+          maxSize: v.pipe(
+            v.union([v.number(), ValidString]),
+            v.description($`
+              The size of the cache, in bytes or with a unit (e.g. \`512MB\`). The oldest files are removed when it is bigger. (default: \`512MB\`)
+            `),
+          ),
+        }),
+      ),
+    ]),
+    v.description($`
+      Keep the HTML that the manuscripts are compiled to, and use it when the manuscript and the code of the config have not changed (experimental).
+      The code of the config is the scripts and JSON files beside the config file, and the lock file. The cache does not know what the document processor and the plugins read from elsewhere (time, environment variables, network, files in other directories), so turn it on only when the result depends on the manuscript and the config.
+    `),
+  );
+
 export const BuildTask = v.pipe(
   v.intersect([
     v.required(
@@ -1027,60 +1124,8 @@ export const BuildTask = v.pipe(
             Directory where intermediate files (e.g., manuscript HTMLs, publication.json) are saved. (default: \`.vivliostyle\`)
           `),
         ),
-        parallel: v.pipe(
-          v.union([
-            v.literal(false),
-            v.partial(
-              v.object({
-                jobs: v.pipe(
-                  v.number(),
-                  v.integer(),
-                  v.minValue(1),
-                  v.description($`
-                    Number of builds that run at the same time. The build is not parallelized if it is 1. (default: half of the number of the CPU cores, 2 to 4) The \`--jobs\` option overrides it.
-                  `),
-                ),
-                splitBefore: v.pipe(
-                  v.array(ValidString),
-                  v.description($`
-                    Entries that start a part of the book, specified by the \`path\` of the entries. Each part is built by a process of its own, and the PDFs are merged.
-                    Choose the entries whose layout does not depend on the preceding pages (e.g. chapter covers on their own named pages).
-                    If it is omitted, the entries are chosen automatically from what the previous build found out about the book.
-                  `),
-                ),
-              }),
-            ),
-          ]),
-          v.description($`
-            Options for building a big book in parts, in parallel processes. A book of 150 pages or more that has entries starting with a named page is built in parallel automatically, after it has been built once. \`false\` turns it off.
-            The PDFs of the parts are merged into one PDF. The tagged structure of the PDF is not kept. See the documentation for details and limitations.
-          `),
-        ),
-        compileCache: v.pipe(
-          v.union([
-            v.boolean(),
-            v.partial(
-              v.object({
-                exclude: v.pipe(
-                  v.array(ValidString),
-                  v.description($`
-                    Sources that are not cached, as paths relative to the entry context, file names, or directories.
-                  `),
-                ),
-                maxSize: v.pipe(
-                  v.union([v.number(), ValidString]),
-                  v.description($`
-                    The size of the cache, in bytes or with a unit (e.g. \`512MB\`). The oldest files are removed when it is bigger. (default: \`512MB\`)
-                  `),
-                ),
-              }),
-            ),
-          ]),
-          v.description($`
-            Keep the HTML that the manuscripts are compiled to, and use it when the manuscript and the code of the config have not changed (experimental).
-            The code of the config is the scripts and JSON files beside the config file, and the lock file. The cache does not know what the document processor and the plugins read from elsewhere (time, environment variables, network, files in other directories), so turn it on only when the result depends on the manuscript and the config.
-          `),
-        ),
+        parallel: ParallelConfigSchema,
+        compileCache: CompileCacheConfigSchema,
         /** @deprecated */
         includeAssets: v.pipe(
           v.union([v.array(ValidString), ValidString]),

@@ -125,9 +125,10 @@ Object {
   "outputs": Array [
     Object {
       "cmyk": false,
+      "defaultRgbProfile": undefined,
       "format": "pdf",
-      "outputIntent": undefined,
       "path": "__WORKSPACE__/tests/fixtures/config/yuno.pdf",
+      "pdfx": undefined,
       "preflight": "press-ready",
       "preflightOption": Array [],
       "renderMode": "local",
@@ -336,9 +337,10 @@ Object {
   "outputs": Array [
     Object {
       "cmyk": false,
+      "defaultRgbProfile": undefined,
       "format": "pdf",
-      "outputIntent": undefined,
       "path": "__WORKSPACE__/tests/fixtures/config/output1.pdf",
+      "pdfx": undefined,
       "preflight": "press-ready",
       "preflightOption": Array [],
       "renderMode": "local",
@@ -346,9 +348,10 @@ Object {
     },
     Object {
       "cmyk": false,
+      "defaultRgbProfile": undefined,
       "format": "pdf",
-      "outputIntent": undefined,
       "path": "__WORKSPACE__/tests/fixtures/config/output2.pdf",
+      "pdfx": undefined,
       "preflight": "press-ready",
       "preflightOption": Array [],
       "renderMode": "local",

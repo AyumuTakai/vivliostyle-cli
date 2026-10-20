@@ -1008,7 +1008,8 @@ class ParallelBuild {
       cmyk: this.target.cmyk,
       cmykMap,
       replaceImage: this.target.replaceImage,
-      outputIntent: this.target.outputIntent,
+      defaultRgbProfile: this.target.defaultRgbProfile,
+      pdfx: this.target.pdfx,
       signal: this.signal,
     });
   }

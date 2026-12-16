@@ -1,7 +1,7 @@
 import { VFM, readMetadata } from '@vivliostyle/vfm';
 import * as v from 'valibot';
 import { ValiError } from 'valibot';
-import { expect, expectTypeOf, it, onTestFinished, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest';
 
 const mockedGlobSync = vi.hoisted(() =>
   vi.fn<typeof import('tinyglobby').globSync>(),
@@ -47,6 +47,62 @@ const findFileEntry = (entries: any[], pathnameSuffix: string) =>
       e.source?.type === 'file' &&
       e.source.pathname.endsWith(pathnameSuffix),
   );
+
+describe('--browser-url configuration', () => {
+  const browserUrl = 'http://127.0.0.1:9222';
+  const args = ['build', '--browser-url', browserUrl];
+  const cwd = resolveFixture('config');
+
+  it('rejects Docker PDF output from the config file', async () => {
+    await expect(
+      getTaskConfig(args, cwd, {
+        entry: 'manuscript.md',
+        output: { format: 'pdf', path: 'output.pdf', renderMode: 'docker' },
+      }),
+    ).rejects.toThrow('Docker PDF rendering');
+  });
+
+  it.each([
+    { flags: ['--render-mode', 'docker'], conflict: 'Docker PDF rendering' },
+    { flags: ['--browser', 'firefox'], conflict: 'Firefox' },
+    {
+      flags: ['--browser', 'chrome@stable'],
+      conflict: '--browser with a version',
+    },
+    {
+      flags: ['--executable-browser', 'chrome'],
+      conflict: '--executable-browser',
+    },
+    { flags: ['--sandbox'], conflict: '--sandbox' },
+    { flags: ['--ignore-https-errors'], conflict: '--ignore-https-errors' },
+    {
+      flags: ['--proxy-server', 'http://127.0.0.1:3128'],
+      conflict: '--proxy-server',
+    },
+    { flags: ['--proxy-bypass', 'localhost'], conflict: '--proxy-bypass' },
+    { flags: ['--proxy-user', 'user'], conflict: '--proxy-user' },
+    { flags: ['--proxy-pass', 'password'], conflict: '--proxy-pass' },
+  ])('rejects $conflict', async ({ flags, conflict }) => {
+    await expect(
+      getTaskConfig([...args, ...flags, 'manuscript.md'], cwd),
+    ).rejects.toThrow(conflict);
+  });
+
+  it('allows the default browser tag with an inherited HTTP_PROXY', async () => {
+    const proxyServer = 'http://127.0.0.1:3128';
+    vi.stubEnv('HTTP_PROXY', proxyServer);
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+
+    await expect(
+      getTaskConfig([...args, 'manuscript.md'], cwd),
+    ).resolves.toMatchObject({
+      browser: { url: browserUrl, type: 'chrome', tag: expect.any(String) },
+      proxy: { server: proxyServer },
+    });
+  });
+});
 
 const validConfigData = {
   title: 'title',
@@ -189,6 +245,85 @@ it('override option by environment variable', async () => {
   expect(validConfig1.proxy?.server).toBe('https://localhost:9001');
   expect(validConfig1.proxy?.bypass).toBe('bypass.example.com');
 });
+
+it.each([
+  {
+    legacy: undefined,
+    key: 'NO_PROXY',
+    value: 'upper.example',
+    args: ['build'],
+    expected: 'upper.example',
+  },
+  {
+    legacy: undefined,
+    key: 'no_proxy',
+    value: 'lower.example',
+    args: ['build'],
+    expected: 'lower.example',
+  },
+  {
+    legacy: 'legacy.example',
+    key: 'NO_PROXY',
+    value: 'upper.example',
+    args: ['build'],
+    expected: 'legacy.example',
+  },
+  {
+    legacy: '',
+    key: 'NO_PROXY',
+    value: 'upper.example',
+    args: ['build'],
+    expected: '',
+  },
+  {
+    legacy: 'legacy.example',
+    key: 'NO_PROXY',
+    value: 'upper.example',
+    args: ['build', '--proxy-bypass', 'flag.example'],
+    expected: 'flag.example',
+  },
+])(
+  'resolves proxy bypass precedence: $expected',
+  async ({ legacy, key, value, args, expected }) => {
+    vi.stubEnv('HTTP_PROXY', 'http://localhost:9001');
+    vi.stubEnv('NOPROXY', legacy);
+    // Windows treats environment variable names case-insensitively.
+    // oxlint-disable-next-line unicorn/no-useless-undefined -- clear an inherited variable
+    vi.stubEnv('NO_PROXY', undefined);
+    // oxlint-disable-next-line unicorn/no-useless-undefined -- clear an inherited variable
+    vi.stubEnv('no_proxy', undefined);
+    vi.stubEnv(key, value);
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const config = await getTaskConfig(
+      args,
+      resolveFixture('config'),
+      validConfigData,
+    );
+    expect(config.proxy?.bypass).toBe(expected);
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'prefers NO_PROXY over no_proxy when both are set',
+  async () => {
+    vi.stubEnv('HTTP_PROXY', 'http://localhost:9001');
+    // oxlint-disable-next-line unicorn/no-useless-undefined -- clear an inherited variable
+    vi.stubEnv('NOPROXY', undefined);
+    vi.stubEnv('NO_PROXY', 'upper.example');
+    vi.stubEnv('no_proxy', 'lower.example');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const config = await getTaskConfig(
+      ['build'],
+      resolveFixture('config'),
+      validConfigData,
+    );
+    expect(config.proxy?.bypass).toBe('upper.example');
+  },
+);
 
 it('deny invalid config', async () => {
   await expect(
@@ -1338,23 +1473,6 @@ it('warns when top-level cmyk config uses overrideMap', () => {
   warnDeprecatedConfig(config, inlineConfig);
 
   expect(warn).toHaveBeenCalledWith(expect.stringContaining("'fallback'"));
-});
-
-it('does not warn for current top-level preflight options', () => {
-  const warn = vi.spyOn(Logger, 'logWarn').mockImplementation(() => {});
-  onTestFinished(() => warn.mockRestore());
-  const config = v.parse(VivliostyleConfigSchema, {
-    entry: 'manuscript.md',
-    output: 'output.pdf',
-  });
-  const inlineConfig = v.parse(VivliostyleInlineConfig, {
-    preflight: 'press-ready',
-    preflightOption: ['gray-scale'],
-  });
-
-  warnDeprecatedConfig(config, inlineConfig);
-
-  expect(warn).not.toHaveBeenCalled();
 });
 
 it('pdfPostprocess takes precedence over legacy pressReady option', async () => {

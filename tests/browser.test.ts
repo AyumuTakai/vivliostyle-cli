@@ -8,8 +8,11 @@ import type { BrowserPlatform } from '../src/util.js';
 const mockedLaunch = vi.hoisted(() =>
   vi.fn<(options?: unknown) => Promise<unknown>>(),
 );
+const mockedConnect = vi.hoisted(() =>
+  vi.fn<(options?: unknown) => Promise<unknown>>(),
+);
 const mockedRegisterCleanupHandler = vi.hoisted(() =>
-  vi.fn<(message: string, handler: () => void | Promise<void>) => void>(),
+  vi.fn<(message: string, handler: () => void | Promise<void>) => () => void>(),
 );
 const mockedUseTmpDirectory = vi.hoisted(() =>
   vi.fn<() => Promise<[string, () => void]>>(() =>
@@ -34,7 +37,7 @@ vi.mock('../src/node-modules.js', () => ({
   importNodeModule: vi.fn<(name: string) => Promise<unknown>>((name) =>
     Promise.resolve(
       name === 'puppeteer-core'
-        ? { launch: mockedLaunch }
+        ? { launch: mockedLaunch, connect: mockedConnect }
         : {
             resolveBuildId: mockedResolveBuildId,
             computeExecutablePath: mockedComputeExecutablePath,
@@ -64,7 +67,182 @@ describe('launchPreview', () => {
     registeredCleanupHandler = undefined;
     mockedRegisterCleanupHandler.mockImplementation((_message, handler) => {
       registeredCleanupHandler = handler;
+      return () => {
+        registeredCleanupHandler = undefined;
+      };
     });
+  });
+
+  describe('external Chromium', () => {
+    const browserURL = 'http://127.0.0.1:9222';
+    const open = () =>
+      launchPreview({
+        mode: 'build',
+        url: 'http://127.0.0.1:3000',
+        config: {
+          browser: {
+            type: 'chrome',
+            tag: 'stable',
+            executablePath: undefined,
+            url: browserURL,
+          },
+          proxy: undefined,
+          sandbox: false,
+          ignoreHttpsErrors: false,
+          timeout: 1000,
+        },
+      });
+
+    it('closes its context and disconnects once', async () => {
+      const page = {
+        setViewport: vi.fn<() => void>(),
+        on: vi.fn<() => void>(),
+        goto: vi.fn<() => void>(),
+      };
+      const context = {
+        newPage: vi.fn<() => typeof page>().mockReturnValue(page),
+        close: vi.fn<() => void>(),
+      };
+      const browser = {
+        createBrowserContext: vi
+          .fn<() => typeof context>()
+          .mockReturnValue(context),
+        disconnect: vi.fn<() => void>(),
+        close: vi.fn<() => void>(),
+      };
+      mockedConnect.mockResolvedValueOnce(browser);
+
+      const result = await open();
+      expect(mockedConnect).toHaveBeenCalledWith({
+        browserURL,
+        protocolTimeout: 1000,
+      });
+      expect(browser.createBrowserContext).toHaveBeenCalledOnce();
+      expect(context.newPage).toHaveBeenCalledOnce();
+      expect(result.page).toBe(page);
+      await Promise.all([result.closeBrowser(), registeredCleanupHandler?.()]);
+      expect(context.close).toHaveBeenCalledOnce();
+      expect(browser.disconnect).toHaveBeenCalledOnce();
+      expect(browser.close).not.toHaveBeenCalled();
+      expect(mockedLaunch).not.toHaveBeenCalled();
+      expect(mockedResolveBuildId).not.toHaveBeenCalled();
+    });
+
+    it('disconnects when context creation fails', async () => {
+      const error = new Error('Cannot create context');
+      const browser = {
+        createBrowserContext: vi
+          .fn<() => Promise<never>>()
+          .mockRejectedValue(error),
+        disconnect: vi.fn<() => void>(),
+      };
+      mockedConnect.mockResolvedValueOnce(browser);
+
+      await expect(open()).rejects.toThrow(error);
+      expect(browser.disconnect).toHaveBeenCalledOnce();
+      expect(registeredCleanupHandler).toBeUndefined();
+    });
+
+    it('unregisters before a failing disconnect and preserves the setup error', async () => {
+      const error = new Error('Cannot create context');
+      const cleanupAtDisconnect =
+        vi.fn<(handler: typeof registeredCleanupHandler) => void>();
+      const disconnect = vi.fn<() => Promise<void>>(() => {
+        cleanupAtDisconnect(registeredCleanupHandler);
+        return Promise.reject(new Error('Cannot disconnect'));
+      });
+      mockedConnect.mockResolvedValueOnce({
+        createBrowserContext: vi
+          .fn<() => Promise<never>>()
+          .mockRejectedValue(error),
+        disconnect,
+      });
+
+      await expect(open()).rejects.toBe(error);
+      expect(disconnect).toHaveBeenCalledOnce();
+      expect(cleanupAtDisconnect.mock.calls[0]?.[0]).toBeUndefined();
+      expect(registeredCleanupHandler).toBeUndefined();
+    });
+
+    it('reports connection errors without launching a browser', async () => {
+      mockedConnect.mockRejectedValueOnce(new Error('Connection refused'));
+
+      await expect(open()).rejects.toThrow(
+        `Cannot connect to Chromium at ${browserURL}`,
+      );
+      expect(mockedLaunch).not.toHaveBeenCalled();
+    });
+  });
+
+  function launchWithNavigation(
+    mode: 'preview' | 'build',
+    goto: () => Promise<never>,
+    signal?: AbortSignal,
+  ) {
+    const close = vi.fn<() => Promise<void>>().mockResolvedValue();
+    mockedLaunch.mockResolvedValueOnce({
+      browserContexts: () => [
+        {
+          pages: () => [
+            {
+              setViewport: vi.fn<() => void>(),
+              on: vi.fn<() => void>(),
+              goto,
+            },
+          ],
+        },
+      ],
+      close,
+    });
+    const result = launchPreview({
+      mode,
+      signal,
+      url: 'http://127.0.0.1:3000',
+      config: {
+        browser: {
+          type: 'chrome',
+          tag: 'stable',
+          executablePath: process.execPath,
+        },
+        proxy: undefined,
+        sandbox: false,
+        ignoreHttpsErrors: false,
+        timeout: 1000,
+      },
+    });
+    return { close, result };
+  }
+
+  it.each([
+    ['preview', 0],
+    ['build', 1],
+  ] as const)(
+    'preserves navigation errors in %s and closes the browser %i time(s)',
+    async (mode, closeCount) => {
+      const error = new Error('Navigation failed');
+      const { close, result } = launchWithNavigation(mode, () =>
+        Promise.reject(error),
+      );
+
+      await expect(result).rejects.toBe(error);
+      expect(close).toHaveBeenCalledTimes(closeCount);
+    },
+  );
+
+  it('closes the preview browser when navigation is aborted', async () => {
+    const controller = new AbortController();
+    const reason = new Error('Preview cancelled');
+    const { close, result } = launchWithNavigation(
+      'preview',
+      () => {
+        controller.abort(reason);
+        return Promise.reject(new Error('Navigation interrupted'));
+      },
+      controller.signal,
+    );
+
+    await expect(result).rejects.toBe(reason);
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it('disables Puppeteer signal handlers', async () => {
@@ -107,6 +285,109 @@ describe('launchPreview', () => {
       handleSIGHUP: false,
     });
   });
+
+  it('applies the configured timeout to browser startup and protocol calls', async () => {
+    mockedLaunch.mockRejectedValue(new Error('Browser launch stopped'));
+
+    await expect(
+      launchPreview({
+        mode: 'build',
+        url: 'https://example.com',
+        config: {
+          browser: {
+            type: 'chrome',
+            tag: 'stable',
+            executablePath: process.execPath,
+          },
+          proxy: undefined,
+          sandbox: false,
+          ignoreHttpsErrors: false,
+          timeout: 1000,
+        },
+      }),
+    ).rejects.toThrow('Browser launch stopped');
+
+    expect(mockedLaunch.mock.calls[0][0]).toMatchObject({
+      timeout: 1000,
+      protocolTimeout: 1000,
+    });
+  });
+
+  it.each([
+    {
+      bypass: 'localhost,127.0.0.1',
+      expected: '<-loopback>;localhost;127.0.0.1',
+    },
+    { bypass: undefined, expected: '<-loopback>' },
+    { bypass: ' , localhost, , ', expected: '<-loopback>;localhost' },
+    { bypass: ' , ', expected: '<-loopback>' },
+  ])('applies proxy bypass rules: $expected', async ({ bypass, expected }) => {
+    mockedLaunch.mockResolvedValue({
+      browserContexts: () => [
+        {
+          pages: () => [],
+          newPage: () => ({
+            setViewport: vi.fn<() => void>(),
+            on: vi.fn<() => void>(),
+            goto: vi.fn<() => void>(),
+          }),
+        },
+      ],
+      close: vi.fn<() => void>(),
+    });
+
+    await launchPreview({
+      mode: 'build',
+      url: 'http://localhost',
+      config: {
+        browser: {
+          type: 'chrome',
+          tag: 'stable',
+          executablePath: process.execPath,
+        },
+        proxy: {
+          server: 'http://localhost:3128',
+          bypass,
+          username: undefined,
+          password: undefined,
+        },
+        sandbox: false,
+        ignoreHttpsErrors: false,
+        timeout: 1000,
+      },
+    });
+
+    expect(mockedLaunch.mock.calls[0][0]).toMatchObject({
+      args: expect.arrayContaining([`--proxy-bypass-list=${expected}`]),
+    });
+  });
+  it.each([
+    ['firefox', { 'network.lna.blocking': false }],
+    ['chrome', undefined],
+  ] as const)(
+    'sets the Firefox Local Network Access pref only for %s',
+    async (type, expectedPrefs) => {
+      mockedLaunch.mockRejectedValue(new Error('Browser launch stopped'));
+
+      await expect(
+        launchPreview({
+          mode: 'build',
+          url: 'https://example.com',
+          config: {
+            browser: { type, tag: 'stable', executablePath: process.execPath },
+            proxy: undefined,
+            sandbox: false,
+            ignoreHttpsErrors: false,
+            timeout: 1000,
+          },
+        }),
+      ).rejects.toThrow('Browser launch stopped');
+
+      expect(mockedLaunch.mock.calls[0][0]).toMatchObject({
+        extraPrefsFirefox: expectedPrefs,
+      });
+    },
+  );
 
   it('shares browser closure between callers and cleanup', async () => {
     let resolveClose: (() => void) | undefined;
@@ -268,6 +549,47 @@ describe('browser executable resolution', () => {
     },
   );
 
+  it('calls onBeforeBrowserOpen once the executable is resolved and before the launch', async () => {
+    const steps: string[] = [];
+    mockedDetectBrowserPlatform.mockReturnValue('linux');
+    mockedResolveBuildId.mockResolvedValue('resolved-build-id');
+    mockedComputeExecutablePath.mockImplementation(() => {
+      steps.push('resolve executable');
+      return process.execPath;
+    });
+    mockedLaunch.mockImplementation(() => {
+      steps.push('launch');
+      return Promise.reject(new Error('Browser launch stopped'));
+    });
+
+    await expect(
+      launchPreview({
+        mode: 'build',
+        url: 'https://example.com',
+        onBeforeBrowserOpen: () => {
+          steps.push('onBeforeBrowserOpen');
+        },
+        config: {
+          browser: {
+            type: 'chrome',
+            tag: 'stable',
+            executablePath: undefined,
+          },
+          proxy: undefined,
+          sandbox: false,
+          ignoreHttpsErrors: false,
+          timeout: 1000,
+        },
+      }),
+    ).rejects.toThrow('Browser launch stopped');
+
+    expect(steps).toEqual([
+      'resolve executable',
+      'onBeforeBrowserOpen',
+      'launch',
+    ]);
+  });
+
   it('uses the system Chromium executable on Linux ARM64', async () => {
     mockedDetectBrowserPlatform.mockReturnValue('linux_arm');
 
@@ -361,4 +683,98 @@ describe('writable HOME fallback', () => {
     expect(mockedUseTmpDirectory).not.toHaveBeenCalled();
     expect(launchedEnv().HOME).toBe('/__vivliostyle_nonexistent_home__');
   });
+});
+
+describe('macOS UI language flags', () => {
+  const originalPlatform = process.platform;
+  const setPlatform = (value: NodeJS.Platform) => {
+    Object.defineProperty(process, 'platform', {
+      value,
+      configurable: true,
+    });
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedLaunch.mockResolvedValue({
+      browserContexts: () => [
+        {
+          pages: () => [],
+          newPage: () => ({
+            setViewport: vi.fn<() => void>(),
+            on: vi.fn<() => void>(),
+            authenticate: vi.fn<() => void>(),
+            goto: vi.fn<() => void>(),
+          }),
+        },
+      ],
+      close: vi.fn<() => void>(),
+    });
+  });
+
+  afterEach(() => {
+    setPlatform(originalPlatform);
+  });
+
+  const launchedArgs = async (
+    mode: 'preview' | 'build',
+    type: 'chrome' | 'chromium' | 'firefox',
+  ) => {
+    await launchPreview({
+      mode,
+      url: 'https://example.com',
+      config: {
+        browser: { type, tag: 'stable', executablePath: process.execPath },
+        proxy: undefined,
+        sandbox: true,
+        ignoreHttpsErrors: false,
+        timeout: 1000,
+      },
+    });
+    return (mockedLaunch.mock.calls[0][0] as { args: string[] }).args;
+  };
+
+  // #987: the default fonts follow AppleLanguages, so build (headless) and
+  // preview must both get it to render with the same fonts.
+  it.each([
+    ['preview', 'chrome'],
+    ['build', 'chrome'],
+    ['preview', 'chromium'],
+    ['build', 'chromium'],
+  ] as const)(
+    'passes -AppleLanguages (en) on macOS in %s mode with %s',
+    async (mode, type) => {
+      setPlatform('darwin');
+      const args = await launchedArgs(mode, type);
+      const index = args.indexOf('-AppleLanguages');
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(args[index + 1]).toBe('(en)');
+    },
+  );
+
+  it.each(['preview', 'build'] as const)(
+    'omits -AppleLanguages for Firefox on macOS in %s mode',
+    async (mode) => {
+      setPlatform('darwin');
+      const args = await launchedArgs(mode, 'firefox');
+      expect(args).not.toContain('-AppleLanguages');
+      expect(args).not.toContain('(en)');
+    },
+  );
+
+  it.each([
+    ['linux', 'build'],
+    ['linux', 'preview'],
+    ['win32', 'build'],
+    ['win32', 'preview'],
+  ] as const)(
+    'omits -AppleLanguages on %s in %s mode',
+    async (platform, mode) => {
+      setPlatform(platform);
+      const args = await launchedArgs(mode, 'chrome');
+      expect(args).toContain('--lang=en');
+      expect(args).not.toContain('-AppleLanguages');
+      expect(args).not.toContain('(en)');
+    },
+  );
 });

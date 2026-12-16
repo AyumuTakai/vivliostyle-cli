@@ -92,7 +92,11 @@ function openMerged(pdf: Uint8Array) {
 }
 
 function pageText(document: mupdf.PDFDocument, index: number): string {
-  return document.loadPage(index).toStructuredText().asText().trim();
+  return document
+    .loadPage(index)
+    .toStructuredText('preserve-whitespace')
+    .asText()
+    .trim();
 }
 
 function readDests(document: mupdf.PDFDocument) {

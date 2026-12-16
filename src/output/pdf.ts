@@ -139,11 +139,23 @@ export async function buildPDF({
     Logger.logUpdateProgress(renderBuildingText());
   }
 
+  let startTime: number;
+  const getRemainingTime = () => {
+    const remainingTime = config.timeout - (Date.now() - startTime);
+    if (remainingTime <= 0) {
+      throw new Error('Typesetting process timed out');
+    }
+    return remainingTime;
+  };
+
   const { browser, page, closeBrowser } = await launchPreview({
     mode: 'build',
     url: viewerFullUrl,
     signal,
     config,
+    onBeforeBrowserOpen: () => {
+      startTime = Date.now();
+    },
     onBrowserOpen: () => {
       Logger.logUpdate('Building pages');
     },
@@ -225,19 +237,17 @@ export async function buildPDF({
         Logger.debug('Failed to set up pagination progress reporting', error);
       }
 
-      openedPage.setDefaultTimeout(config.timeout);
+      openedPage.setDefaultTimeout(getRemainingTime());
     },
   });
 
   const browserResult = await runBrowserOperationWithAbort({
     signal,
     closeBrowser,
+    closeOnError: true,
     operation: async () => {
       const browserVersion = await browser.version();
       Logger.debug(green('success'), `browserVersion=${browserVersion}`);
-
-      let remainTime = config.timeout;
-      const startTime = Date.now();
 
       // The viewer is LOADING until it has typeset the book, so there is no need to wait for a quiet network
       // for long: waiting for the state below is enough.
@@ -286,10 +296,7 @@ export async function buildPDF({
         await page.emulateMediaType();
       }
 
-      remainTime -= Date.now() - startTime;
-      if (remainTime <= 0) {
-        throw new Error('Typesetting process timed out');
-      }
+      const remainTime = getRemainingTime();
       Logger.debug('Remaining timeout:', remainTime);
 
       Logger.logUpdate('Building PDF');
@@ -437,11 +444,17 @@ function loadPageSizeData(page: Page): Promise<PageSizeData[]> {
       const bleedBox = pageContainer.querySelector<HTMLElement>(
         'div[data-vivliostyle-bleed-box]',
       );
+      // data-vivliostyle-page-orientation, set by Vivliostyle.js on a page
+      // with page-orientation (vivliostyle/vivliostyle.js#2292)
+      const orientation = pageContainer.dataset.vivliostylePageOrientation;
       sizeData.push({
         mediaWidth: Number.parseFloat(pageContainer.style.width) * 0.75,
         mediaHeight: Number.parseFloat(pageContainer.style.height) * 0.75,
         bleedOffset: Number.parseFloat(bleedBox?.style.left ?? '') * 0.75,
         bleedSize: Number.parseFloat(bleedBox?.style.paddingLeft ?? '') * 0.75,
+        ...(orientation === 'rotate-left' || orientation === 'rotate-right'
+          ? { orientation }
+          : {}),
       });
     }
     return sizeData;

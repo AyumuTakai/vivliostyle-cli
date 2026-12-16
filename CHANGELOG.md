@@ -1,5 +1,88 @@
 # @vivliostyle/cli
 
+## 11.6.1
+
+### Patch Changes
+
+- Count browser startup against `timeout`. The startup wait is no longer cut off after a fixed 30 seconds, and the time it takes is deducted from the time left for typesetting. ([#982](https://github.com/vivliostyle/vivliostyle-cli/pull/982))
+
+- Fix PDF builds on non-English macOS using different default fonts from the preview by launching the headless browser with the English UI locale as well. ([#988](https://github.com/vivliostyle/vivliostyle-cli/pull/988))
+
+- Update @u1f992/mupdf to 1.29.0-alpha.1 (temporary until upstream 1.29.0) ([#986](https://github.com/vivliostyle/vivliostyle-cli/pull/986))
+
+- Update default browser versions ([#981](https://github.com/vivliostyle/vivliostyle-cli/pull/981))
+
+  - Chrome: 160.0.8195.19
+  - Chromium: 1767780
+  - Firefox: stable_162.0
+
+- Update Vivliostyle.js to 2.47.2 with fixes for cross-reference layout, table breaks, footnotes, and page floats. In multi-document publications, page counter resets on the last page of one document now carry over to the next document. ([#985](https://github.com/vivliostyle/vivliostyle-cli/pull/985))
+
+## 11.6.0
+
+### Minor Changes
+
+- Support `page-orientation` in PDF output: pages with `page-orientation: rotate-left` or `rotate-right` get their PDF page boxes in the rotated size and position. This requires a Vivliostyle.js version with vivliostyle/vivliostyle.js#2292. ([#964](https://github.com/vivliostyle/vivliostyle-cli/pull/964))
+
+- Add `--browser-url` to `vivliostyle build` to reuse a running Chromium instance for local PDF builds. ([#967](https://github.com/vivliostyle/vivliostyle-cli/pull/967))
+
+- Update Vivliostyle.js to 2.47.0 with support for CSS `page-orientation` and CSS bookmarks, plus other improvements. ([#969](https://github.com/vivliostyle/vivliostyle-cli/pull/969))
+
+### Patch Changes
+
+- Fix Firefox builds and previews with a remote `--viewer` (e.g. `https://vivliostyle.org/viewer/`) hanging until the timeout: disable Firefox's Local Network Access prompt, and allow the remote viewer's origin in the server's CORS policy ([#965](https://github.com/vivliostyle/vivliostyle-cli/pull/965))
+
+- Load the manuscript processing modules only when they are needed, reducing the startup time of commands that do not compile manuscripts. ([#966](https://github.com/vivliostyle/vivliostyle-cli/pull/966))
+
+- Fix npm registry requests failing with `invalid onError method` on Node.js 26 when a proxy is configured, which broke theme and template lookups in `create` behind a proxy. ([#979](https://github.com/vivliostyle/vivliostyle-cli/pull/979))
+
+- Honor proxy bypass environment variables consistently in browser and npm requests, and explicit loopback bypass rules in the browser. ([#971](https://github.com/vivliostyle/vivliostyle-cli/pull/971))
+
+- Update default browser versions ([#962](https://github.com/vivliostyle/vivliostyle-cli/pull/962))
+
+  - Chrome: 158.0.8127.88
+  - Chromium: 1753808
+  - Firefox: stable_161.0
+
+## 11.5.0
+
+### Minor Changes
+
+- Accept translations of the theme name and the package description in `vivliostyle.theme.i18n`, keyed by a BCP 47 language tag. `vivliostyle theme validate` warns about keys that are not language tags in the canonical form. ([#953](https://github.com/vivliostyle/vivliostyle-cli/pull/953))
+
+- Update Vivliostyle.js to 2.46.0. ([#947](https://github.com/vivliostyle/vivliostyle-cli/pull/947))
+
+  - Support `vertical-lr`, `sideways-rl`, and `sideways-lr` writing modes.
+  - Support CSS `text-spacing-trim: trim-all` and use browser-native text spacing when available.
+  - Fix text spacing, ruby annotations, hanging punctuation, font-relative sizing, and pagination issues.
+  - Improve layout performance.
+
+  See the [Vivliostyle.js v2.46.0 release notes](https://github.com/vivliostyle/vivliostyle.js/releases/tag/v2.46.0) for details.
+
+### Patch Changes
+
+- Fix `vivliostyle theme validate` accepting the style locator, `keywords`, and `vivliostyle.theme.category` of `package.json` with leading or trailing whitespace, such as `"style": "theme.css "`. These values are now inspected as written, as the theme loader and npm read them. ([#953](https://github.com/vivliostyle/vivliostyle-cli/pull/953))
+
+- Log document processor diagnostics in order at appropriate levels, then stop conversion after collecting all fatal diagnostics. ([#907](https://github.com/vivliostyle/vivliostyle-cli/pull/907))
+
+- Describe the `--proxy-server` and `--ignore-https-errors` options in terms of the underlying browser instead of Playwright. ([#944](https://github.com/vivliostyle/vivliostyle-cli/pull/944))
+
+- Deprecate the `preflight: press-ready` and `preflight: press-ready-local` options, including the `--preflight` and `--press-ready` flags. Using them now prints a warning that links to https://github.com/vivliostyle/vivliostyle-cli/issues/949, where you can find the background and share your feedback. ([#950](https://github.com/vivliostyle/vivliostyle-cli/pull/950))
+
+- Replace mupdf with @u1f992/mupdf@1.29.0-alpha.0 (temporary until upstream 1.29.0) ([#948](https://github.com/vivliostyle/vivliostyle-cli/pull/948))
+
+- Match opaque grayscale `replaceImage` source images against the RGB images that Chromium embeds for them. ([#946](https://github.com/vivliostyle/vivliostyle-cli/pull/946))
+
+- Install themes without running the lifecycle scripts of the theme or its dependencies. ([#951](https://github.com/vivliostyle/vivliostyle-cli/pull/951))
+
+- Leave out the `templates/` directory of theme packages from the files copied into the output. ([#952](https://github.com/vivliostyle/vivliostyle-cli/pull/952))
+
+- Update default browser versions ([#942](https://github.com/vivliostyle/vivliostyle-cli/pull/942))
+
+  - Chrome: 157.0.8103.78
+  - Chromium: 1744658
+  - Firefox: stable_160.0
+
 ## 11.4.0
 
 ### Minor Changes

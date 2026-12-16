@@ -614,15 +614,19 @@ const PdfPostprocessConfigSchema = v.pipe(
     v.object({
       preflight: v.pipe(
         v.union([v.literal('press-ready'), v.literal('press-ready-local')]),
+        v.metadata({ deprecated: true }),
         v.description($`
           Apply the process to generate a print-ready PDF.
+          \`press-ready\` and \`press-ready-local\` are deprecated and may be removed in a future major release. See https://github.com/vivliostyle/vivliostyle-cli/issues/949
         `),
       ),
       preflightOption: v.pipe(
         v.array(ValidString),
+        v.metadata({ deprecated: true }),
         v.description($`
           Options for the preflight process (e.g., \`gray-scale\`, \`enforce-outline\`).
           Refer to the press-ready documentation for more information: [press-ready](https://github.com/vibranthq/press-ready)
+          This option is deprecated together with \`preflight\` and may be removed in a future major release. See https://github.com/vivliostyle/vivliostyle-cli/issues/949
         `),
       ),
       cmyk: CmykSchema,
@@ -683,7 +687,7 @@ export const OutputConfig = v.pipe(
           v.union([v.literal('press-ready'), v.literal('press-ready-local')]),
           v.metadata({ deprecated: true }),
           v.description($`
-            Use \`pdfPostprocess.preflight\` instead
+            \`press-ready\` and \`press-ready-local\` are deprecated and may be removed in a future major release. See https://github.com/vivliostyle/vivliostyle-cli/issues/949
           `),
         ),
         /** @deprecated */
@@ -691,7 +695,7 @@ export const OutputConfig = v.pipe(
           v.array(ValidString),
           v.metadata({ deprecated: true }),
           v.description($`
-            Use \`pdfPostprocess.preflightOption\` instead
+            This option is deprecated together with \`preflight\` and may be removed in a future major release. See https://github.com/vivliostyle/vivliostyle-cli/issues/949
           `),
         ),
         pdfPostprocess: PdfPostprocessConfigSchema,
@@ -1154,7 +1158,7 @@ export const BuildTask = v.pipe(
           v.boolean(),
           v.metadata({ deprecated: true }),
           v.description($`
-            Use \`pdfPostprocess.preflight: "press-ready"\` instead
+            This option is deprecated and may be removed in a future major release. See https://github.com/vivliostyle/vivliostyle-cli/issues/949
           `),
         ),
         pdfPostprocess: PdfPostprocessConfigSchema,
@@ -1510,6 +1514,7 @@ export const VivliostyleInlineConfigWithoutChecks = v.partial(
       v.description($`
           Make generated PDF compatible with press ready PDF/X-1a.
           This option is equivalent with "preflight": "press-ready"
+          This option is deprecated and may be removed in a future major release. See https://github.com/vivliostyle/vivliostyle-cli/issues/949
         `),
     ),
     title: v.pipe(ValidString, v.description($`Title`)),
@@ -1539,6 +1544,7 @@ export const VivliostyleInlineConfigWithoutChecks = v.partial(
       v.union([v.literal('press-ready'), v.literal('press-ready-local')]),
       v.description($`
           Apply the process to generate PDF for printing.
+          \`press-ready\` and \`press-ready-local\` are deprecated and may be removed in a future major release. See https://github.com/vivliostyle/vivliostyle-cli/issues/949
         `),
     ),
     preflightOption: v.pipe(
@@ -1547,6 +1553,7 @@ export const VivliostyleInlineConfigWithoutChecks = v.partial(
       v.description($`
           Options for preflight process (ex: gray-scale, enforce-outline).
           Please refer the document of press-ready for further information.
+          This option is deprecated together with \`preflight\` and may be removed in a future major release. See https://github.com/vivliostyle/vivliostyle-cli/issues/949
         `),
     ),
     cmyk: CmykSchema,
@@ -1556,6 +1563,16 @@ export const VivliostyleInlineConfigWithoutChecks = v.partial(
       v.description($`
           Specify a path of executable browser you installed.
         `),
+    ),
+    browserUrl: v.pipe(
+      ValidString,
+      v.check(
+        (value) =>
+          URL.canParse(value) &&
+          ['http:', 'https:'].includes(new URL(value).protocol),
+        '--browser-url requires a Chromium DevTools HTTP(S) URL.',
+      ),
+      v.description($`Connect to a running Chromium for local PDF builds.`),
     ),
     image: v.pipe(
       ValidString,
@@ -1587,7 +1604,7 @@ export const VivliostyleInlineConfigWithoutChecks = v.partial(
     proxyServer: v.pipe(
       ValidString,
       v.description($`
-          HTTP/SOCK proxy server url for underlying Playwright.
+          HTTP/SOCK proxy server url for underlying browser.
         `),
     ),
     proxyBypass: v.pipe(
@@ -1617,7 +1634,7 @@ export const VivliostyleInlineConfigWithoutChecks = v.partial(
     ignoreHttpsErrors: v.pipe(
       v.boolean(),
       v.description($`
-          true to ignore HTTPS errors when Playwright browser opens a new page.
+          true to ignore HTTPS errors when the browser opens a new page.
         `),
     ),
     openViewer: v.pipe(
@@ -1839,6 +1856,7 @@ export type InlineOptions = Pick<
   | 'quick'
   | 'sandbox'
   | 'executableBrowser'
+  | 'browserUrl'
   | 'proxyServer'
   | 'proxyBypass'
   | 'proxyUser'
@@ -1908,6 +1926,31 @@ export const VivliostyleThemeMetadata = v.pipe(
       v.description($`
         If you want more specific descriptions of the theme's use than the category property,
         you can list and describe them here.
+      `),
+    ),
+    i18n: v.pipe(
+      v.optional(
+        v.record(
+          v.string(),
+          v.object({
+            name: v.pipe(
+              v.optional(ValidString),
+              v.description($`
+                Translated name of the theme.
+              `),
+            ),
+            description: v.pipe(
+              v.optional(v.string()),
+              v.description($`
+                Translated description of the theme package.
+              `),
+            ),
+          }),
+        ),
+      ),
+      v.description($`
+        Translations of the theme name and of the \`description\` of the package, keyed by a BCP 47 language tag such as \`ja\`.
+        Write the untranslated values in English.
       `),
     ),
   }),

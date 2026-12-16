@@ -155,31 +155,25 @@ Options:
   --style <stylesheet>               Additional stylesheet for Vivliostyle viewer.
   --user-style <user_stylesheet>     Additional user stylesheet for Vivliostyle viewer.
   -d, --single-doc                   single HTML document input
-  -p, --press-ready                  make generated PDF compatible with press ready PDF/X-1a [false]
-                                     This option is equivalent with "--preflight press-ready"
   -t, --timeout <seconds>            timeout limit for waiting Vivliostyle process [300]
   -T, --theme <theme...>             theme path or package name
   --title <title>                    title
   --author <author>                  author
   -l, --language <language>          language
   --reading-progression <direction>  Direction of reading progression (choices: "ltr", "rtl")
-  --render-mode <mode>               if docker is set, Vivliostyle try to render PDF on Docker container [local] (choices: "local", "docker")
-  --preflight <mode>                 apply the process to generate PDF for printing (choices: "press-ready", "press-ready-local")
-  --preflight-option <options...>    options for preflight process (ex: gray-scale, enforce-outline)
-                                     Please refer the document of press-ready for further information.
-                                     https://github.com/vibranthq/press-ready
+  --cmyk                             convert device-cmyk() colors to CMYK in the output PDF
   --executable-browser <path>        specify a path of executable browser you installed
   --image <image>                    specify a docker image to render
   --viewer <URL>                     specify a URL of displaying viewer instead of vivliostyle-cli's one
                                      It is useful that using own viewer that has staging features. (ex: https://vivliostyle.vercel.app/)
   --viewer-param <parameters>        specify viewer parameters. (ex: "allowScripts=false&pixelRatio=16")
   --browser <browser>                Specify a browser type and version to launch the Vivliostyle viewer (ex: chrome@129, firefox) [chrome]
-  --proxy-server <proxyServer>       HTTP/SOCK proxy server url for underlying Playwright
+  --proxy-server <proxyServer>       HTTP/SOCK proxy server url for underlying browser
   --proxy-bypass <proxyBypass>       optional comma-separated domains to bypass proxy
   --proxy-user <proxyUser>           optional username for HTTP proxy authentication
   --proxy-pass <proxyPass>           optional password for HTTP proxy authentication
   --log-level <level>                specify a log level of console outputs (choices: "silent", "info", "verbose", "debug", default: "info")
-  --ignore-https-errors              true to ignore HTTPS errors when Playwright browser opens a new page
+  --ignore-https-errors              true to ignore HTTPS errors when the browser opens a new page
   --host <host>                      IP address the server should listen on
   --port <port>                      port the server should listen on
   --no-enable-static-serve           disable static file serving
@@ -226,12 +220,12 @@ Options:
                                      It is useful that using own viewer that has staging features. (ex: https://vivliostyle.vercel.app/)
   --viewer-param <parameters>        specify viewer parameters. (ex: "allowScripts=false&pixelRatio=16")
   --browser <browser>                Specify a browser type and version to launch the Vivliostyle viewer (ex: chrome@129, firefox) [chrome]
-  --proxy-server <proxyServer>       HTTP/SOCK proxy server url for underlying Playwright
+  --proxy-server <proxyServer>       HTTP/SOCK proxy server url for underlying browser
   --proxy-bypass <proxyBypass>       optional comma-separated domains to bypass proxy
   --proxy-user <proxyUser>           optional username for HTTP proxy authentication
   --proxy-pass <proxyPass>           optional password for HTTP proxy authentication
   --log-level <level>                specify a log level of console outputs (choices: "silent", "info", "verbose", "debug", default: "info")
-  --ignore-https-errors              true to ignore HTTPS errors when Playwright browser opens a new page
+  --ignore-https-errors              true to ignore HTTPS errors when the browser opens a new page
   --host <host>                      IP address the server should listen on
   --port <port>                      port the server should listen on
   --no-open-viewer                   do not open viewer

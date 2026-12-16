@@ -48,58 +48,55 @@ function getAbortReason(signal: AbortSignal): Error {
   return toError(signal.reason);
 }
 
+async function closeBrowserAfterError(closeBrowser: () => Promise<void>) {
+  try {
+    await closeBrowser();
+  } catch (error) {
+    Logger.debug('Failed to close browser', error);
+  }
+}
+
 export async function runBrowserOperationWithAbort<T>({
   signal,
   closeBrowser,
   operation,
+  closeOnError = false,
 }: {
   signal?: AbortSignal;
   closeBrowser: () => Promise<void>;
   operation: () => Promise<T>;
+  closeOnError?: boolean;
 }): Promise<T> {
-  if (!signal) {
-    return operation();
-  }
-
-  signal.throwIfAborted();
-
   let abortClosePromise: Promise<void> | undefined;
   let removeAbortListener: (() => void) | undefined;
-  const abortPromise = new Promise<never>((_, reject) => {
-    const handleAbort = () => {
-      abortClosePromise = closeBrowser();
-      void abortClosePromise.then(
-        () => reject(getAbortReason(signal)),
-        () => reject(getAbortReason(signal)),
-      );
-    };
-    signal.addEventListener('abort', handleAbort, { once: true });
-    removeAbortListener = () => {
-      signal.removeEventListener('abort', handleAbort);
-    };
-  });
-
-  const operationPromise = operation().catch((err) => {
-    if (signal.aborted) {
-      throw getAbortReason(signal);
-    }
-    throw err;
-  });
-
   try {
-    const result = await Promise.race([operationPromise, abortPromise]);
+    if (!signal) {
+      return await operation();
+    }
+    signal.throwIfAborted();
+    const abortPromise = new Promise<never>((_, reject) => {
+      const handleAbort = () => {
+        abortClosePromise = closeBrowserAfterError(closeBrowser);
+        void abortClosePromise.then(() => reject(getAbortReason(signal)));
+      };
+      signal.addEventListener('abort', handleAbort, { once: true });
+      removeAbortListener = () => {
+        signal.removeEventListener('abort', handleAbort);
+      };
+    });
+
+    const result = await Promise.race([operation(), abortPromise]);
     signal.throwIfAborted();
     return result;
-  } catch (err) {
-    if (signal.aborted) {
-      try {
-        await (abortClosePromise ?? closeBrowser());
-      } catch (closeError) {
-        Logger.debug('Failed to close browser after abort', closeError);
-      }
+  } catch (error) {
+    if (signal?.aborted) {
+      await (abortClosePromise ?? closeBrowserAfterError(closeBrowser));
       throw getAbortReason(signal);
     }
-    throw err;
+    if (closeOnError) {
+      await closeBrowserAfterError(closeBrowser);
+    }
+    throw error;
   } finally {
     removeAbortListener?.();
   }
@@ -107,15 +104,16 @@ export async function runBrowserOperationWithAbort<T>({
 
 async function launchBrowser({
   browserType,
-  proxy,
   executablePath,
+  proxy,
   headless,
   noSandbox,
   disableDevShmUsage,
   ignoreHttpsErrors,
-  protocolTimeout,
+  timeout,
 }: {
   browserType: BrowserType;
+  executablePath: string;
   proxy:
     | {
         server: string;
@@ -124,12 +122,11 @@ async function launchBrowser({
         password: string | undefined;
       }
     | undefined;
-  executablePath: string;
   headless: boolean;
   noSandbox: boolean;
   disableDevShmUsage: boolean;
   ignoreHttpsErrors: boolean;
-  protocolTimeout: number;
+  timeout: number;
 }): Promise<{
   browser: Browser;
   browserContext: BrowserContext;
@@ -143,7 +140,7 @@ async function launchBrowser({
   if (sharedEndpoint) {
     const sharedBrowser = await puppeteer.connect({
       browserWSEndpoint: sharedEndpoint,
-      protocolTimeout,
+      protocolTimeout: timeout,
       acceptInsecureCerts: ignoreHttpsErrors,
     });
     const sharedContext = await sharedBrowser.createBrowserContext();
@@ -174,7 +171,7 @@ async function launchBrowser({
       '--edge-skip-compat-layer-relaunch',
     );
 
-    if (process.platform === 'darwin') {
+    if (process.platform === 'darwin' || process.platform === 'linux') {
       args.push('--enable-unsafe-swiftshader');
     }
     if (noSandbox) {
@@ -196,16 +193,18 @@ async function launchBrowser({
         );
       }
       args.push(`--proxy-server=${proxy.server}`);
-      const proxyBypassRules = [];
+      // Remove Chromium's implicit loopback bypass, while allowing explicit
+      // bypass rules to override it. Chromium evaluates the last match first.
+      const proxyBypassRules = ['<-loopback>'];
       if (proxy.bypass) {
         proxyBypassRules.push(
           ...proxy.bypass
             .split(',')
             .map((t) => t.trim())
+            .filter(Boolean)
             .map((t) => (t.startsWith('.') ? '*' + t : t)),
         );
       }
-      proxyBypassRules.push('<-loopback>');
       args.push(`--proxy-bypass-list=${proxyBypassRules.join(';')}`);
     }
     // #579: disable web security to allow cross-origin requests
@@ -223,21 +222,36 @@ async function launchBrowser({
     }
     // set Chromium language to English to avoid locale-dependent issues
     args.push('--lang=en');
-    if (!headless && process.platform === 'darwin') {
+    // #987: On macOS, the UI locale (which selects the default fonts) follows
+    // AppleLanguages, not --lang. New headless mode follows it too, so this is
+    // needed for both preview and build to render with the same default fonts.
+    if (process.platform === 'darwin') {
       args.push('-AppleLanguages', '(en)');
     }
     args.push('--no-startup-window');
   }
   // TODO: Investigate appropriate settings on Firefox
+  const extraPrefsFirefox =
+    browserType === 'firefox'
+      ? {
+          // Firefox's Local Network Access holds requests from a public
+          // origin (e.g. a remote viewer such as https://vivliostyle.org/viewer/)
+          // to localhost until the user answers a permission prompt, which
+          // never happens under automation, so the build hangs.
+          'network.lna.blocking': false,
+        }
+      : undefined;
 
   const launchOptions = {
     executablePath,
     args,
+    extraPrefsFirefox,
     browser: browserType === 'chromium' ? 'chrome' : browserType,
     headless,
     acceptInsecureCerts: ignoreHttpsErrors,
     waitForInitialPage: false,
-    protocolTimeout,
+    timeout,
+    protocolTimeout: timeout,
   } satisfies LaunchOptions;
   Logger.debug('launchOptions %O', launchOptions);
   // #416: set Chromium language to English to avoid locale-dependent issues
@@ -467,15 +481,78 @@ export async function launchSharedBrowser(
     noSandbox: !config.sandbox,
     disableDevShmUsage: isInContainer(),
     ignoreHttpsErrors: config.ignoreHttpsErrors,
-    protocolTimeout: config.timeout,
+    timeout: config.timeout,
   });
   return { wsEndpoint: browser.wsEndpoint(), closeBrowser };
+}
+
+async function connectBrowser({
+  browserURL,
+  protocolTimeout,
+  signal,
+}: {
+  browserURL: string;
+  protocolTimeout: number;
+  signal?: AbortSignal;
+}): Promise<{
+  browser: Browser;
+  browserContext: BrowserContext;
+  closeBrowser: () => Promise<void>;
+}> {
+  const puppeteer = await importNodeModule('puppeteer-core');
+  signal?.throwIfAborted();
+  const browser = await puppeteer
+    .connect({ browserURL, protocolTimeout })
+    .catch((cause: unknown) => {
+      signal?.throwIfAborted();
+      throw new Error(
+        `Cannot connect to Chromium at ${browserURL}: ${toError(cause).message}`,
+        {
+          cause,
+        },
+      );
+    });
+
+  if (signal?.aborted) {
+    await closeBrowserAfterError(() => browser.disconnect());
+    signal.throwIfAborted();
+  }
+
+  const contextCreation = browser.createBrowserContext();
+  // oxlint-disable-next-line prefer-const -- assign when registering closeBrowser below
+  let unregister: () => void;
+  let closePromise: Promise<void> | undefined;
+  const closeBrowser = () =>
+    (closePromise ??= (async () => {
+      try {
+        await (await contextCreation).close();
+      } catch (error) {
+        Logger.debug('Failed to release Chromium context', error);
+      } finally {
+        unregister();
+        await browser.disconnect();
+      }
+    })());
+  unregister = registerCleanupHandler(
+    'Releasing Chromium context and connection',
+    closeBrowser,
+    { prepend: true },
+  );
+  try {
+    const browserContext = await contextCreation;
+    signal?.throwIfAborted();
+    return { browser, browserContext, closeBrowser };
+  } catch (error) {
+    await closeBrowserAfterError(closeBrowser);
+    throw error;
+  }
 }
 
 export async function launchPreview({
   mode,
   url,
   signal,
+  onBeforeBrowserOpen,
   onBrowserOpen,
   onPageOpen,
   config: {
@@ -489,8 +566,12 @@ export async function launchPreview({
   mode: 'preview' | 'build';
   url: string;
   signal?: AbortSignal;
+  onBeforeBrowserOpen?: () => void;
   onBrowserOpen?: (browser: Browser) => void | Promise<void>;
-  onPageOpen?: (page: Page) => void | Promise<void>;
+  onPageOpen?: (
+    page: Page,
+    closeBrowser: () => Promise<void>,
+  ) => void | Promise<void>;
   config: Pick<
     ResolvedTaskConfig,
     'browser' | 'proxy' | 'sandbox' | 'ignoreHttpsErrors' | 'timeout'
@@ -500,34 +581,50 @@ export async function launchPreview({
   page: Page;
   closeBrowser: () => Promise<void>;
 }> {
-  const executableBrowser = await resolveExecutableBrowser(browserConfig);
-
   signal?.throwIfAborted();
-  const { browser, browserContext, closeBrowser } = await launchBrowser({
-    browserType: browserConfig.type,
-    proxy,
-    executablePath: executableBrowser,
-    headless: mode === 'build',
-    noSandbox: !sandbox,
-    disableDevShmUsage: isInContainer(),
-    ignoreHttpsErrors,
-    protocolTimeout: timeout,
-  });
-  await onBrowserOpen?.(browser);
-  signal?.throwIfAborted();
+  const browserURL = mode === 'build' ? browserConfig.url : undefined;
+  let session;
+  if (browserURL) {
+    onBeforeBrowserOpen?.();
+    session = await connectBrowser({
+      browserURL,
+      protocolTimeout: timeout,
+      signal,
+    });
+  } else {
+    const executablePath = await resolveExecutableBrowser(browserConfig);
+    signal?.throwIfAborted();
+    onBeforeBrowserOpen?.();
+    session = await launchBrowser({
+      browserType: browserConfig.type,
+      executablePath,
+      proxy,
+      headless: mode === 'build',
+      noSandbox: !sandbox,
+      disableDevShmUsage: isInContainer(),
+      ignoreHttpsErrors,
+      timeout,
+    });
+  }
+  const { browser, browserContext, closeBrowser } = session;
 
   const page = await runBrowserOperationWithAbort({
     signal,
     closeBrowser,
+    closeOnError: mode === 'build',
     operation: async () => {
-      const previewPage =
-        (await browserContext.pages())[0] ?? (await browserContext.newPage());
+      await onBrowserOpen?.(browser);
+      signal?.throwIfAborted();
+      const previewPage = browserURL
+        ? await browserContext.newPage()
+        : ((await browserContext.pages())[0] ??
+          (await browserContext.newPage()));
       // This viewport size is important to detect headless environment in Vivliostyle viewer
       // https://github.com/vivliostyle/vivliostyle.js/blob/73bcf323adcad80126b0175630609451ccd09d8a/packages/core/src/vivliostyle/vgen.ts#L2489-L2500
       await previewPage.setViewport(
         mode === 'build' ? { width: 800, height: 600 } : null,
       );
-      await onPageOpen?.(previewPage);
+      await onPageOpen?.(previewPage, closeBrowser);
 
       // Prevent confirm dialog from being auto-dismissed
       previewPage.on('dialog', () => {});

@@ -37,7 +37,7 @@ describe('pdf output', () => {
       'application/pdf',
     );
     const texts = Array.from({ length: document.countPages() }, (_, index) =>
-      document.loadPage(index).toStructuredText().asText(),
+      document.loadPage(index).toStructuredText('preserve-whitespace').asText(),
     );
     expect(texts).toHaveLength(3);
     // The text in the SVG
